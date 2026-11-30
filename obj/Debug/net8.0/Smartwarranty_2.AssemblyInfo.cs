@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("Smartwarranty_2")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+d7c3b401f2588f22839fd045ff1b6b4d775fc38e")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+ab765c2b143d752e6f334f2279e357a7f21dd27f")]
 [assembly: System.Reflection.AssemblyProductAttribute("Smartwarranty_2")]
 [assembly: System.Reflection.AssemblyTitleAttribute("Smartwarranty_2")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]
