@@ -92,6 +92,17 @@ public class WarrantyRegistrationViewModel
     public IFormFile? ExtendedWarrantyInvoice { get; set; }
 }
 
+public class CustomerDashboardWarrantyViewModel
+{
+    public Product Product { get; set; } = null!;
+
+    public Warranty ApplicableWarranty { get; set; } = null!;
+
+    public DateTime CoverageStartDate { get; set; }
+
+    public DateTime ExpiryDate { get; set; }
+}
+
 public class InvoiceReviewViewModel
 {
     [Required]

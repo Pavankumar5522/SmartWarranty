@@ -10,6 +10,9 @@ namespace SmartWarranty_2.Services;
 
 public sealed class WarrantyExpiryNotificationFilter : IAsyncActionFilter
 {
+    private const string ServiceRequestReminderTitlePrefix = "Service request follow-up: ";
+    private static readonly TimeSpan ServiceRequestReminderDelay = TimeSpan.FromDays(3);
+
     private readonly SmartWarrantyDbContext _context;
     private readonly ILogger<WarrantyExpiryNotificationFilter> _logger;
 
@@ -26,7 +29,8 @@ public sealed class WarrantyExpiryNotificationFilter : IAsyncActionFilter
         var customerIdValue = context.HttpContext.User.FindFirstValue("UserId");
         if (int.TryParse(customerIdValue, out var customerId))
         {
-            var today = DateTime.UtcNow.Date;
+            var now = DateTime.UtcNow;
+            var today = now.Date;
             var lastReminderDate = today.AddDays(WarrantyStatusService.ExpiringSoonThresholdDays);
             var expiringWarranties = await _context.Warranties
                 .Where(w => w.Product.CustomerId == customerId
@@ -77,6 +81,8 @@ public sealed class WarrantyExpiryNotificationFilter : IAsyncActionFilter
                 }
             }
 
+            await CreateServiceRequestFollowUpNotificationsAsync(customerId, now);
+
             var activeNotifications = await _context.Notifications
                 .Where(n => n.CustomerId == customerId
                     && !n.IsRead
@@ -94,6 +100,54 @@ public sealed class WarrantyExpiryNotificationFilter : IAsyncActionFilter
         }
 
         await next();
+    }
+
+    private async Task CreateServiceRequestFollowUpNotificationsAsync(int customerId, DateTime now)
+    {
+        var reminderCutoff = now.Subtract(ServiceRequestReminderDelay);
+        var dueRequests = await _context.ServiceRequests
+            .Where(s => s.CustomerId == customerId
+                && s.CreatedAt <= reminderCutoff
+                && s.Status != "Resolved"
+                && s.Status != "Closed")
+            .Select(s => new
+            {
+                s.ServiceRequestCode,
+                ProductName = s.Product.Name,
+                BrandName = s.Product.Brand.Name
+            })
+            .ToListAsync();
+
+        if (dueRequests.Count == 0)
+        {
+            return;
+        }
+
+        var reminderTitles = dueRequests
+            .Select(request => ServiceRequestReminderTitlePrefix + request.ServiceRequestCode)
+            .Distinct()
+            .ToArray();
+        var existingReminderTitles = await _context.Notifications
+            .Where(n => n.CustomerId == customerId && reminderTitles.Contains(n.Title))
+            .Select(n => n.Title)
+            .ToListAsync();
+        var existingTitles = existingReminderTitles.ToHashSet();
+        var reminders = dueRequests
+            .Where(request => !existingTitles.Contains(ServiceRequestReminderTitlePrefix + request.ServiceRequestCode))
+            .Select(request => new Notification
+            {
+                CustomerId = customerId,
+                Title = ServiceRequestReminderTitlePrefix + request.ServiceRequestCode,
+                Message = $"It has been 3 days since you submitted service request {request.ServiceRequestCode} for {request.ProductName}. If it is still unresolved, contact {request.BrandName} through Manufacturer Support and follow up.",
+                CreatedAt = now
+            })
+            .ToList();
+
+        if (reminders.Count > 0)
+        {
+            _context.Notifications.AddRange(reminders);
+            await _context.SaveChangesAsync();
+        }
     }
 
     private static bool IsUniqueConstraintViolation(DbUpdateException exception) =>

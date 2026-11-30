@@ -16,9 +16,35 @@
             <label asp-for="ProductId" class="form-label"></label>
             <select asp-for="ProductId" class="form-select">
                 <option value="">Select product</option>
-                @foreach(var p in products){<option value="@p.Id">@p.Name - @p.Brand.Name</option>}
+                @foreach(var p in products)
+                {
+                    <option value="@p.Id"
+                            data-brand-name="@p.Brand.Name"
+                            data-claim-url="@p.Brand.WarrantyClaimUrl"
+                            data-website-url="@p.Brand.OfficialWebsiteUrl"
+                            data-support-phone="@p.Brand.SupportPhoneNumber"
+                            data-support-email="@p.Brand.SupportEmailAddress"
+                            data-support-page="@Url.Action("ManufacturerSupport", new { brandId = p.BrandId })">
+                        @p.Name - @p.Brand.Name
+                    </option>
+                }
             </select>
             <span asp-validation-for="ProductId" class="text-danger"></span>
+        </div>
+        <div class="col-md-12">
+            <div id="brand-support-details" class="alert alert-info mb-0" aria-live="polite" hidden>
+                <h5 class="alert-heading">Manufacturer support: <span id="brand-support-name"></span></h5>
+                <div class="d-flex flex-wrap gap-3">
+                    <a id="brand-claim-link" target="_blank" rel="noopener noreferrer" hidden>Apply for warranty</a>
+                    <a id="brand-website-link" target="_blank" rel="noopener noreferrer" hidden>Manufacturer website</a>
+                    <a id="brand-phone-link" hidden></a>
+                    <a id="brand-email-link" hidden></a>
+                    <a id="brand-support-page-link" hidden>View manufacturer support details</a>
+                </div>
+                <div id="brand-support-empty" class="small mt-2" hidden>
+                    No support contact details are available for this brand yet.
+                </div>
+            </div>
         </div>
         <div class="col-md-12">
             <label asp-for="IssueDescription" class="form-label"></label>
@@ -33,6 +59,7 @@
             <label asp-for="ClaimReferenceNumber" class="form-label"></label>
             <input asp-for="ClaimReferenceNumber" class="form-control" />
             <span asp-validation-for="ClaimReferenceNumber" class="text-danger"></span>
+            <div class="form-text">Optional. If you have not contacted the manufacturer yet, you can add the claim reference later from Service Requests.</div>
         </div>
     </div>
     <button class="btn btn-primary mt-3" type="submit" data-loading-text="Submitting request...">Submit request</button>
@@ -41,4 +68,66 @@
 
 @section Scripts {
     <partial name="_ValidationScriptsPartial" />
+    <script>
+        (() => {
+            const productSelect = document.getElementById("ProductId");
+            const details = document.getElementById("brand-support-details");
+            const brandName = document.getElementById("brand-support-name");
+            const emptyMessage = document.getElementById("brand-support-empty");
+
+            function setWebLink(id, value, label) {
+                const link = document.getElementById(id);
+                link.hidden = true;
+                if (!value) return;
+
+                try {
+                    const url = new URL(value);
+                    if (url.protocol !== "http:" && url.protocol !== "https:") return;
+                    link.href = url.href;
+                    link.textContent = label;
+                    link.hidden = false;
+                } catch {
+                    return;
+                }
+            }
+
+            function setContactLink(id, value, scheme, label) {
+                const link = document.getElementById(id);
+                link.hidden = !value;
+                if (!value) return;
+                link.href = `${scheme}:${value}`;
+                link.textContent = label;
+            }
+
+            function updateBrandSupport() {
+                const option = productSelect.selectedOptions[0];
+                if (!option || !option.value) {
+                    details.hidden = true;
+                    return;
+                }
+
+                details.hidden = false;
+                brandName.textContent = option.dataset.brandName;
+                setWebLink("brand-claim-link", option.dataset.claimUrl, "Apply for warranty");
+                setWebLink("brand-website-link", option.dataset.websiteUrl, "Manufacturer website");
+                setContactLink("brand-phone-link", option.dataset.supportPhone, "tel", option.dataset.supportPhone);
+                setContactLink("brand-email-link", option.dataset.supportEmail, "mailto", option.dataset.supportEmail);
+
+                const hasDetails = Boolean(
+                    option.dataset.claimUrl
+                    || option.dataset.websiteUrl
+                    || option.dataset.supportPhone
+                    || option.dataset.supportEmail
+                );
+                emptyMessage.hidden = hasDetails;
+
+                const supportPageLink = document.getElementById("brand-support-page-link");
+                supportPageLink.href = option.dataset.supportPage;
+                supportPageLink.hidden = !hasDetails;
+            }
+
+            productSelect.addEventListener("change", updateBrandSupport);
+            updateBrandSupport();
+        })();
+    </script>
 }

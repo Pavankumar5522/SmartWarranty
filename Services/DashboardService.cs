@@ -60,9 +60,19 @@ public class DashboardService
             .ToListAsync();
 
         var today = DateTime.UtcNow.Date;
-        var active = warranties.Count(w => w.ExpiryDate.Date >= today && w.StartDate.Date <= today);
-        var expired = warranties.Count(w => w.ExpiryDate.Date < today);
-        var expiringSoon = warranties.Count(w => w.ExpiryDate.Date >= today && w.ExpiryDate.Date <= today.AddDays(30));
+        var productCoverage = warranties
+            .GroupBy(w => w.ProductId)
+            .Select(group =>
+            {
+                var applicableWarranty = WarrantyStatusService.GetApplicableWarranty(group, today)!;
+                var period = WarrantyStatusService.GetContinuousCoveragePeriod(group, applicableWarranty)!.Value;
+                return (period.StartDate, period.ExpiryDate);
+            })
+            .ToList();
+        var active = productCoverage.Count(period => period.StartDate <= today && period.ExpiryDate >= today);
+        var expired = productCoverage.Count(period => period.ExpiryDate < today);
+        var expiringSoon = productCoverage.Count(period =>
+            period.ExpiryDate >= today && period.ExpiryDate <= today.AddDays(30));
 
         return new Dictionary<string, int>
         {

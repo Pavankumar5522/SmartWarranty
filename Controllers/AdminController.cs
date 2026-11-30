@@ -427,6 +427,7 @@ public class AdminController : Controller
             .Include(s => s.Customer)
             .Include(s => s.Product)
             .ThenInclude(p => p.Brand)
+            .Include(s => s.Histories)
             .OrderByDescending(s => s.RequestDate)
             .ToListAsync();
         return View(requests);

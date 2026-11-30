@@ -6,7 +6,7 @@
 <a class="btn btn-primary mb-3" asp-action="CreateServiceRequest">Create Service Request</a>
 <table class="table table-striped">
     <thead>
-        <tr><th>ID</th><th>Product</th><th>Issue</th><th>Status</th><th>Warranty Claim</th><th>Claim Reference</th></tr>
+        <tr><th>ID</th><th>Product</th><th>Issue</th><th>Status</th><th>Report progress</th><th>Warranty Claim</th><th>Claim Reference (add after claim)</th></tr>
     </thead>
     <tbody>
         @foreach (var req in Model)
@@ -16,6 +16,28 @@
                 <td>@req.Product.Name</td>
                 <td>@req.IssueDescription</td>
                 <td>@req.Status</td>
+                <td>
+                    @if (req.Status != "Resolved" && req.Status != "Closed")
+                    {
+                        <form asp-action="UpdateCustomerServiceStatus" method="post" class="d-flex gap-2">
+                            @Html.AntiForgeryToken()
+                            <input type="hidden" name="id" value="@req.Id" />
+                            <input type="hidden" name="returnUrl" value="@($"{Context.Request.Path}{Context.Request.QueryString}")" />
+                            <select name="status" class="form-select form-select-sm" required>
+                                <option value="">Select update</option>
+                                <option value="Redirected to Brand">Contacted brand</option>
+                                <option value="Claim Registered">Claim registered</option>
+                                <option value="In Progress">In progress</option>
+                                <option value="Resolved">Resolved</option>
+                            </select>
+                            <button class="btn btn-sm btn-outline-primary" type="submit">Update</button>
+                        </form>
+                    }
+                    else
+                    {
+                        <span class="text-muted">No further customer updates</span>
+                    }
+                </td>
                 <td>
                     <form asp-action="UpdateWarrantyClaimStatus" method="post" class="d-flex gap-2">
                         @Html.AntiForgeryToken()
@@ -34,7 +56,7 @@
                         @Html.AntiForgeryToken()
                         <input type="hidden" name="id" value="@req.Id" />
                         <div class="input-group input-group-sm">
-                            <input name="claimReferenceNumber" value="@req.ClaimReferenceNumber" class="form-control" />
+                            <input name="claimReferenceNumber" value="@req.ClaimReferenceNumber" class="form-control" maxlength="100" placeholder="Enter claim reference" />
                             <button class="btn btn-outline-primary" type="submit">Save</button>
                         </div>
                     </form>

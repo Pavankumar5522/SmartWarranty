@@ -14,6 +14,17 @@ namespace SmartWarranty_2.Controllers;
 [ServiceFilter(typeof(WarrantyExpiryNotificationFilter))]
 public class CustomerController : Controller
 {
+    private static readonly IReadOnlyDictionary<string, int> ServiceRequestStatusOrder =
+        new Dictionary<string, int>(StringComparer.Ordinal)
+        {
+            ["Submitted"] = 0,
+            ["Redirected to Brand"] = 1,
+            ["Claim Registered"] = 2,
+            ["In Progress"] = 3,
+            ["Resolved"] = 4,
+            ["Closed"] = 5
+        };
+
     private readonly SmartWarrantyDbContext _context;
     private readonly DashboardService _dashboardService;
     private readonly IInvoiceRecognitionService _invoiceRecognitionService;
@@ -48,7 +59,27 @@ public class CustomerController : Controller
             .OrderByDescending(p => p.CreatedAt)
             .Take(5)
             .ToListAsync();
-        var warrantyItems = await _context.Warranties.Include(w => w.Product).Where(w => w.Product.CustomerId == CurrentCustomerId).OrderBy(w => w.ExpiryDate).Take(5).ToListAsync();
+        var warranties = await _context.Warranties
+            .Include(w => w.Product)
+            .Where(w => w.Product.CustomerId == CurrentCustomerId)
+            .ToListAsync();
+        var warrantyItems = warranties
+            .GroupBy(w => w.ProductId)
+            .Select(group =>
+            {
+                var applicableWarranty = WarrantyStatusService.GetApplicableWarranty(group)!;
+                var period = WarrantyStatusService.GetContinuousCoveragePeriod(group, applicableWarranty)!.Value;
+                return new CustomerDashboardWarrantyViewModel
+                {
+                    Product = applicableWarranty.Product,
+                    ApplicableWarranty = applicableWarranty,
+                    CoverageStartDate = period.StartDate,
+                    ExpiryDate = period.ExpiryDate
+                };
+            })
+            .OrderBy(item => item.ExpiryDate)
+            .Take(5)
+            .ToList();
         var recentRequests = await _context.ServiceRequests.Where(s => s.CustomerId == CurrentCustomerId).OrderByDescending(s => s.RequestDate).Take(5).ToListAsync();
 
         ViewBag.Metrics = metrics;
@@ -542,9 +573,56 @@ public class CustomerController : Controller
             ModelState.AddModelError(nameof(model.CoverageCategory), "This product already has a manufacturer warranty. Add extended coverage instead.");
         }
 
-        if (model.StartDate.Date > DateTime.UtcNow.Date)
+        var manufacturerWarranties = product?.Warranties
+            .Where(w => w.CoverageCategory == WarrantyCoverageCategory.Manufacturer)
+            .ToList() ?? new List<Warranty>();
+        var latestManufacturerExpiry = manufacturerWarranties.Count > 0
+            ? manufacturerWarranties.Max(w => w.ExpiryDate.Date)
+            : (DateTime?)null;
+        var isSequentialExtendedWarranty = model.CoverageCategory == WarrantyCoverageCategory.Extended
+            && latestManufacturerExpiry.HasValue
+            && model.StartDate.Date > latestManufacturerExpiry.Value;
+
+        if (model.StartDate.Date > DateTime.UtcNow.Date && !isSequentialExtendedWarranty)
         {
             ModelState.AddModelError(nameof(model.StartDate), "Warranty start date cannot be in the future.");
+        }
+
+        if (model.DurationMonths is >= 1 and <= 240
+            && model.CoverageCategory.HasValue
+            && Enum.IsDefined(typeof(WarrantyCoverageCategory), model.CoverageCategory.Value)
+            && product != null)
+        {
+            if (model.StartDate.Date > DateTime.MaxValue.Date.AddMonths(-model.DurationMonths))
+            {
+                ModelState.AddModelError(
+                    nameof(model.StartDate),
+                    "The warranty expiry date is outside the supported date range.");
+            }
+            else
+            {
+                var proposedExpiryDate = model.StartDate.Date.AddMonths(model.DurationMonths);
+                var violatesManufacturerSequence = model.CoverageCategory == WarrantyCoverageCategory.Extended
+                    && latestManufacturerExpiry.HasValue
+                    && model.StartDate.Date <= latestManufacturerExpiry.Value;
+
+                if (violatesManufacturerSequence)
+                {
+                    ModelState.AddModelError(
+                        nameof(model.StartDate),
+                        "The extended warranty must start after the manufacturer warranty expires.");
+                }
+
+                var overlapsExistingWarranty = product.Warranties.Any(w =>
+                    model.StartDate.Date <= w.ExpiryDate.Date
+                    && proposedExpiryDate.Date >= w.StartDate.Date);
+                if (overlapsExistingWarranty && !violatesManufacturerSequence)
+                {
+                    ModelState.AddModelError(
+                        nameof(model.StartDate),
+                        "This warranty period overlaps another warranty for this product.");
+                }
+            }
         }
 
         IFormFile? invoice = null;
@@ -978,6 +1056,7 @@ public class CustomerController : Controller
             return View(model);
         }
 
+        var product = products.First(p => p.Id == model.ProductId);
         var request = new ServiceRequest
         {
             ServiceRequestCode = "SR-" + Guid.NewGuid().ToString()[..8].ToUpper(),
@@ -994,6 +1073,13 @@ public class CustomerController : Controller
         };
 
         _context.ServiceRequests.Add(request);
+        _context.Notifications.Add(new Notification
+        {
+            CustomerId = CurrentCustomerId,
+            Title = "Service request submitted",
+            Message = $"Service request {request.ServiceRequestCode} for {product.Name} was submitted. Please contact {product.Brand.Name} through Manufacturer Support and follow up on your claim.",
+            CreatedAt = DateTime.UtcNow
+        });
         await _context.SaveChangesAsync();
 
         _context.ServiceHistories.Add(new ServiceHistory
@@ -1024,6 +1110,58 @@ public class CustomerController : Controller
         await _context.SaveChangesAsync();
 
         TempData["SuccessMessage"] = "Claim reference updated.";
+        return RedirectToAction(nameof(ServiceRequests));
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> UpdateCustomerServiceStatus(int id, string status, string? returnUrl = null)
+    {
+        var request = await _context.ServiceRequests
+            .FirstOrDefaultAsync(s => s.Id == id && s.CustomerId == CurrentCustomerId);
+        if (request == null)
+        {
+            return NotFound();
+        }
+
+        if (string.IsNullOrWhiteSpace(status)
+            || !ServiceRequestStatusOrder.TryGetValue(status, out var requestedStatusOrder)
+            || requestedStatusOrder == 0
+            || requestedStatusOrder == 5
+            || !ServiceRequestStatusOrder.TryGetValue(request.Status, out var currentStatusOrder)
+            || requestedStatusOrder < currentStatusOrder)
+        {
+            return BadRequest();
+        }
+
+        var claimFiled = (status is "Claim Registered" or "In Progress")
+            && request.WarrantyClaimed != true;
+        if (request.Status != status || claimFiled)
+        {
+            request.Status = status;
+            request.UpdatedAt = DateTime.UtcNow;
+            if (claimFiled)
+            {
+                request.WarrantyClaimed = true;
+            }
+
+            _context.ServiceHistories.Add(new ServiceHistory
+            {
+                ServiceRequestId = request.Id,
+                Status = status,
+                Notes = $"Customer reported service request status as {status}.",
+                ChangedAt = DateTime.UtcNow
+            });
+
+            await _context.SaveChangesAsync();
+            TempData["SuccessMessage"] = "Service request progress updated.";
+        }
+
+        if (!string.IsNullOrEmpty(returnUrl) && Url.IsLocalUrl(returnUrl))
+        {
+            return Redirect(returnUrl);
+        }
+
         return RedirectToAction(nameof(ServiceRequests));
     }
 

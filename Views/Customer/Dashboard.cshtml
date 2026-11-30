@@ -3,7 +3,7 @@
     ViewData["Title"] = "Customer Dashboard";
     var m = ViewBag.Metrics as Dictionary<string, int> ?? new Dictionary<string, int>();
     var recentProducts = ViewBag.RecentProducts as IEnumerable<SmartWarranty_2.Models.Product> ?? Enumerable.Empty<SmartWarranty_2.Models.Product>();
-    var upcomingWarranties = ViewBag.UpcomingWarranties as IEnumerable<SmartWarranty_2.Models.Warranty> ?? Enumerable.Empty<SmartWarranty_2.Models.Warranty>();
+    var upcomingWarranties = ViewBag.UpcomingWarranties as IEnumerable<SmartWarranty_2.ViewModels.CustomerDashboardWarrantyViewModel> ?? Enumerable.Empty<SmartWarranty_2.ViewModels.CustomerDashboardWarrantyViewModel>();
 }
 
 <div class="page-header">
@@ -93,9 +93,9 @@
                                 <div>
                                     <div class="fw-bold">@warranty.Product.Name</div>
                                     <div class="small text-muted">Expires @warranty.ExpiryDate.ToShortDateString()</div>
-                                    <div class="small text-muted">@SmartWarranty_2.Services.WarrantyStatusService.GetTimeRemainingLabel(warranty)</div>
+                                    <div class="small text-muted">@SmartWarranty_2.Services.WarrantyStatusService.GetTimeRemainingLabel(warranty.CoverageStartDate, warranty.ExpiryDate)</div>
                                 </div>
-                                <span class="status-badge status-expiring">@SmartWarranty_2.Services.WarrantyStatusService.GetStatus(warranty)</span>
+                                <span class="status-badge status-expiring">@SmartWarranty_2.Services.WarrantyStatusService.GetStatus(warranty.CoverageStartDate, warranty.ExpiryDate)</span>
                             </li>
                         }
                     </ul>
